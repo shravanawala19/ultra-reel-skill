@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 const SAMPLE_RATE = 44100;
 const DURATION = Number(process.env.DURATION || 29.0);
@@ -84,30 +85,80 @@ export function addWhoosh(t, dur = 0.45, amp = 0.16) {
   }
 }
 
-export function writeWav(outPath = 'audio.wav') {
-  const dataBytes = NUM_SAMPLES * 4;
-  const buf = Buffer.alloc(44 + dataBytes);
-  buf.write('RIFF', 0);
-  buf.writeUInt32LE(36 + dataBytes, 4);
-  buf.write('WAVE', 8);
-  buf.write('fmt ', 12);
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(2, 22);
-  buf.writeUInt32LE(SAMPLE_RATE, 24);
-  buf.writeUInt32LE(SAMPLE_RATE * 4, 28);
-  buf.writeUInt16LE(4, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write('data', 36);
-  buf.writeUInt32LE(dataBytes, 40);
-
-  let offset = 44;
-  for (let i = 0; i < NUM_SAMPLES; i++) {
-    const l = Math.max(-1, Math.min(1, Math.tanh(left[i])));
-    const r = Math.max(-1, Math.min(1, Math.tanh(right[i])));
-    buf.writeInt16LE(Math.round(l * 32767), offset);
-    buf.writeInt16LE(Math.round(r * 32767), offset + 2);
-    offset += 4;
+export function buildDefaultBgMusicAndSfx(outFile = 'audio.wav') {
+  // 120 BPM groove (0.5s/beat) — D minor / F major progression: D2, Bb1, C2
+  const bassNotes = [73.42, 73.42, 58.27, 65.41];
+  const totalBeats = Math.floor(DURATION / 0.5) - 1;
+  for (let beat = 0; beat < totalBeats; beat++) {
+    const t = beat * 0.5;
+    const inTension = t >= 6.0 && t < 10.0; // Beat 3 fog tension drop
+    if (!inTension || beat % 2 === 0) {
+      addKick(t, inTension ? 0.3 : 0.52);
+    }
+    if (!inTension) {
+      addHat(t + 0.25, 0.09);
+      if (beat % 4 === 3) addHat(t + 0.375, 0.06);
+    }
+    if (beat % 2 === 0) {
+      const note = bassNotes[Math.floor(beat / 4) % bassNotes.length];
+      addBass(t, 0.92, note, inTension ? 0.16 : 0.24);
+    }
   }
-  fs.writeFileSync(outPath, buf);
+
+  // Beat-synced SFX cues (customize timestamps to your beat table)
+  addWhoosh(1.75, 0.45, 0.2);
+  addKick(2.0, 0.65);
+  addChime(4.1, 880, 0.32, 0.24);
+  addChime(4.2, 1318.5, 0.35, 0.18);
+  addWhoosh(5.8, 0.5, 0.15);
+  addWhoosh(9.85, 0.4, 0.18);
+  addChime(11.1, 520, 0.09, 0.25);
+  addChime(12.9, 659.25, 0.22, 0.2);
+  addChime(13.0, 987.77, 0.25, 0.16);
+  addChime(16.2, 587.33, 0.3, 0.2);
+  addChime(17.3, 783.99, 0.26, 0.2, 0.2);
+  addChime(21.4, 659.25, 0.22, 0.22, -0.2);
+  addChime(21.52, 987.77, 0.28, 0.22, 0.2);
+
+  // Beat 7 warm Dm7 chord swell (D4, F4, A4, C5)
+  for (const f of [293.66, 349.23, 440.0, 523.25]) {
+    addChime(Math.max(0, DURATION - 3.8), f, 2.8, 0.09);
+  }
+
+  // Soft limiter + clean fade in/out for seamless loop
+  const fadeInSamples = Math.floor(0.05 * SAMPLE_RATE);
+  const fadeOutSamples = Math.floor(0.2 * SAMPLE_RATE);
+  const pcm = Buffer.alloc(NUM_SAMPLES * 4);
+  for (let i = 0; i < NUM_SAMPLES; i++) {
+    let gain = 1.0;
+    if (i < fadeInSamples) gain = i / fadeInSamples;
+    if (i > NUM_SAMPLES - fadeOutSamples) gain = (NUM_SAMPLES - i) / fadeOutSamples;
+    const l = Math.tanh(left[i] * gain * 0.85);
+    const r = Math.tanh(right[i] * gain * 0.85);
+    pcm.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(l * 32767))), i * 4);
+    pcm.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(r * 32767))), i * 4 + 2);
+  }
+
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(2, 22);
+  header.writeUInt32LE(SAMPLE_RATE, 24);
+  header.writeUInt32LE(SAMPLE_RATE * 4, 28);
+  header.writeUInt16LE(4, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
+
+  const outPath = path.resolve(outFile);
+  fs.writeFileSync(outPath, Buffer.concat([header, pcm]));
+  console.log(`Wrote ${outPath} (${DURATION}s, ${((header.length + pcm.length) / 1024) | 0} KB)`);
+}
+
+if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
+  buildDefaultBgMusicAndSfx(process.env.OUT_AUDIO || 'audio.wav');
 }

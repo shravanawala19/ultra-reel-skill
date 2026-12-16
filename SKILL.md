@@ -55,14 +55,17 @@ Every Ultra-Reel follows this exact emotional & pacing arc:
 ### Step 1: Plan First (Wait for Approval if Requested)
 Write a concise beat table (time, VO line, visual, SFX) and confirm voice/length before rendering.
 
-### Step 2: Generate Neural Voiceover + 120 BPM Audio
-1. **Voiceover (`edge-tts`):**
-   - Use `en-US-AndrewNeural` at `rate="+10%"` (or user-requested voice).
-   - Generate 1 `.mp3` per beat, measure exact duration with `ffprobe`, and place each clip at its beat timestamp (`adelay` in `ffmpeg` or WAV sample mixing).
-2. **Music + Beat-Synced SFX (`templates/make_audio.mjs`):**
-   - Synthesize a 120 BPM (`0.5 s`/beat) groove in Node.js (kick, off-beat hi-hat, D-minor/F-major sub-bass) with a tension drop during Beat 3 (`6.0–10.0 s`) and beat-aligned whooshes, chimes, and impacts.
-3. **Mix & Duck:**
-   - Mix `audio.wav` (music/SFX) with `voiceover.wav` using `ffmpeg` `sidechaincompress` (or smooth envelope ducking) so the music ducks cleanly whenever the narrator speaks.
+### Step 2: Generate Background Music, SFX & Neural Voiceover
+1. **Background Music + Beat-Synced SFX (`templates/make_audio.mjs`):**
+   - Run `node templates/make_audio.mjs` to synthesize a **120 BPM** (`0.5 s`/beat) stereo groove (`audio.wav`, 44.1 kHz 16-bit PCM) in D minor / F major (`D2 73.42 Hz`, `Bb1 58.27 Hz`, `C2 65.41 Hz`):
+     - Punchy kick drum (`46 + 115*exp(-dt*28)` Hz), crisp off-beat hi-hats, and sub-bass pulse.
+     - **Beat 3 tension drop (`6.0–10.0 s`)**: strips hi-hats and halves kick/bass energy while `#fog-layer` closes in.
+     - **Beat-synced SFX**: filtered-noise whooshes on transitions, stereo-panned UI chimes on taps/pins, and a warm Dm7 chord swell (`D4, F4, A4, C5`) on Beat 7 (`25.2 s`), with a `0.05 s` fade-in and `0.2 s` fade-out for a seamless loop.
+2. **Voiceover Narration + Sidechain Ducking (`templates/make_voiceover.py`):**
+   - Uses `edge-tts` (`en-US-AndrewNeural` at `rate="+10%"`, or override via `VO_VOICE` / `VO_RATE` / `VO_SCRIPT_JSON`).
+   - Measures each clip's exact duration with `ffprobe`; if a line exceeds its beat window (`max_dur`), applies `atempo` (up to `1.35x`) so narration never bleeds across cuts.
+   - Delays each line to its beat timestamp (`adelay`), applies broadcast polish (`highpass=f=90`, `acompressor=threshold=-18dB:ratio=3:attack=5:release=60`, `volume=1.35`), and outputs `voiceover.wav`.
+   - Mixes `audio.wav` (`volume=0.58`) with `voiceover.wav` using `ffmpeg` **`sidechaincompress`** (`threshold=0.03:ratio=5:attack=15:release=220`) + `alimiter=limit=0.95` → `audio_with_vo.wav` so the music ducks cleanly under every spoken word.
 
 ### Step 3: Build `index.html` (Continuous GSAP World)
 - One `#world` container transformed by GSAP (`x`, `y`, `scale`) on a `DURATION = 29.0` paused timeline (`tl`).
